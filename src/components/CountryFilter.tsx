@@ -21,7 +21,7 @@ export default function CountryFilter({
         <select
           value={selectedCountry}
           onChange={(e) => onCountryChange(e.target.value)}
-          className="country-select cursor-pointer rounded-full border border-panel-border bg-panel py-2 pr-9 pl-4 text-[16px] font-medium max-sm:max-w-[40vw] sm:text-[14px] tracking-normal text-ink normal-case focus-visible:outline-2 focus-visible:outline-accent"
+          className="country-select cursor-pointer h-11 rounded-full border border-panel-border bg-panel pr-9 pl-4 text-[16px] font-medium max-sm:max-w-[40vw] sm:text-[14px] tracking-normal text-ink normal-case focus-visible:outline-2 focus-visible:outline-accent"
         >
           <option value="all">All countries</option>
           {countries.map((country) => (
@@ -31,7 +31,7 @@ export default function CountryFilter({
           ))}
         </select>
       </label>
-      <span className="text-[10px] tracking-[0.04em] text-ink-faint uppercase tabular-nums max-sm:hidden">
+      <span className="text-[11px] tracking-[0.04em] text-ink-faint uppercase tabular-nums max-sm:hidden">
         {shownCount} of {totalCount} shown
       </span>
     </div>

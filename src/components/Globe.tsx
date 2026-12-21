@@ -358,6 +358,35 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       const city = hit && cities.find((c) => c.id === hit.id);
       if (city) onSelectRef.current(city);
     };
+    // Keyboard: arrow keys orbit the camera, +/- zoom, all eased through flyTo.
+    const KEY_ROTATE = Math.PI / 12;
+    const onKeyDown = (evt: KeyboardEvent) => {
+      const pos = camera.position.clone();
+      const dist = pos.length();
+      let next: Vector3 | null = null;
+      let nextDist = dist;
+      if (evt.key === 'ArrowLeft' || evt.key === 'ArrowRight') {
+        const angle = evt.key === 'ArrowLeft' ? -KEY_ROTATE : KEY_ROTATE;
+        next = pos.applyAxisAngle(new Vector3(0, 1, 0), angle);
+      } else if (evt.key === 'ArrowUp' || evt.key === 'ArrowDown') {
+        const axis = new Vector3().crossVectors(new Vector3(0, 1, 0), pos).normalize();
+        const turned = pos.clone().applyAxisAngle(axis, evt.key === 'ArrowUp' ? KEY_ROTATE : -KEY_ROTATE);
+        // Stop short of the poles, where OrbitControls would flip.
+        next = Math.abs(turned.clone().normalize().y) < 0.95 ? turned : pos;
+      } else if (evt.key === '+' || evt.key === '=') {
+        nextDist = Math.max(controls.minDistance, dist * 0.8);
+      } else if (evt.key === '-' || evt.key === '_') {
+        nextDist = Math.min(controls.maxDistance, dist * 1.25);
+      } else {
+        return;
+      }
+      evt.preventDefault();
+      lastPointerActivity = clock.getElapsedTime();
+      closeClusterMenu();
+      flyTo(next ?? pos, nextDist);
+    };
+    container.addEventListener('keydown', onKeyDown);
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerleave', onPointerLeave);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
@@ -602,6 +631,7 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       sceneRef.current = null;
       cancelAnimationFrame(raf);
       ro.disconnect();
+      container.removeEventListener('keydown', onKeyDown);
       darkQuery.removeEventListener('change', onThemeChange);
       overlay?.replaceChildren();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -660,8 +690,10 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       <div
         ref={containerRef}
         className={`h-full w-full touch-none transition-opacity duration-700 ${ready ? 'opacity-100' : 'opacity-0'}`}
-        aria-label="3D globe of cities visited for coffee"
-        role="img"
+        tabIndex={0}
+        role="application"
+        aria-roledescription="globe"
+        aria-label="3D globe of cities visited for coffee. Arrow keys rotate it, plus and minus zoom. Use the search box to open a city."
       />
       <div ref={overlayRef} className="pointer-events-none absolute inset-0 z-10" />
     </div>

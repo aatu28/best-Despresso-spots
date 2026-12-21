@@ -3,6 +3,8 @@ import type { CityStop } from '../types/city';
 
 interface DetailPanelProps {
   city: CityStop | null;
+  /** A cafe picked from search: opened and marked when the panel appears. */
+  highlightCafe: string | null;
   onClose: () => void;
 }
 
@@ -39,9 +41,17 @@ function averageRating(city: CityStop): { average: number; count: number } | nul
 
 const DRAG_THRESHOLD_PX = 30;
 
-export default function DetailPanel({ city, onClose }: DetailPanelProps) {
+// Phones get the system share sheet (Messages, WhatsApp, AirDrop...);
+// desktops keep the plain copy, where share sheets are thin or missing.
+const canShare =
+  typeof navigator !== 'undefined' &&
+  typeof navigator.share === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches;
+
+export default function DetailPanel({ city, highlightCafe, onClose }: DetailPanelProps) {
   const open = city !== null;
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(highlightCafe ? [highlightCafe] : []));
+  const highlightRef = useRef<HTMLLIElement>(null);
   const [copied, setCopied] = useState(false);
   // Phones only: the sheet opens at half height so the globe and its selected
   // pin stay visible above it; drag the handle up (or tap it) for the full list.
@@ -55,6 +65,12 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
   // the new city's name each time one opens; screen readers announce it.
   useEffect(() => {
     if (open) headingRef.current?.focus({ preventScroll: true });
+    // Bring a searched-for cafe into view inside the panel's own scroll area.
+    const item = highlightRef.current;
+    const panel = item?.closest('aside');
+    if (item && panel) {
+      panel.scrollTop = item.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 24;
+    }
   }, [open]);
 
   function onHandlePointerDown(evt: React.PointerEvent) {
@@ -99,6 +115,15 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
     if (!city) return;
     const url = new URL(window.location.href);
     url.searchParams.set('city', city.id);
+    if (canShare) {
+      try {
+        await navigator.share({ title: `${city.city} · D-espresso Spots`, url: url.toString() });
+        return;
+      } catch (err) {
+        // Dismissing the sheet is not a failure; anything else falls through to copying.
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
     try {
       await navigator.clipboard.writeText(url.toString());
       setCopied(true);
@@ -130,7 +155,7 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
           onPointerUp={onHandlePointerUp}
           onPointerCancel={() => (dragStartY.current = null)}
           onClick={onHandleClick}
-          className="-mx-6 -mb-3 flex flex-none touch-none justify-center py-2 sm:hidden short:hidden"
+          className="-mx-6 -mt-3 -mb-3 flex h-11 flex-none touch-none items-center justify-center sm:hidden short:hidden"
         >
           <span aria-hidden className="h-1 w-10 rounded-full bg-ink-faint" />
         </button>
@@ -140,7 +165,7 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
         {city && (
           <button
             onClick={copyLink}
-            className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-ink-faint hover:bg-tag-bg hover:text-ink"
+            className="-ml-3 flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] text-ink-faint hover:bg-tag-bg hover:text-ink"
           >
             <svg aria-hidden width="13" height="13" viewBox="0 0 14 14" fill="none">
               <path
@@ -150,13 +175,13 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
                 strokeLinecap="round"
               />
             </svg>
-            {copied ? 'Link copied' : 'Copy link'}
+            {copied ? 'Link copied' : canShare ? 'Share' : 'Copy link'}
           </button>
         )}
         <button
           onClick={onClose}
           aria-label="Close"
-          className="panel-close-btn ml-auto flex h-9 w-9 flex-none items-center justify-center rounded-sm text-lg text-ink"
+          className="panel-close-btn ml-auto flex h-11 w-11 flex-none items-center justify-center rounded-sm text-lg text-ink"
         >
           &times;
         </button>
@@ -205,10 +230,14 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
               const isOpen = expanded.has(cafe.name);
               const hasDescription = cafe.description && cafe.description !== 'UNVERIFIED';
               const detailsId = `cafe-details-${city.id}-${i}`;
+              const highlighted = cafe.name === highlightCafe;
               return (
                 <li
                   key={cafe.name}
-                  className="rounded-xl border border-panel-border transition-colors hover:bg-tag-bg"
+                  ref={highlighted ? highlightRef : undefined}
+                  className={`rounded-xl border transition-colors hover:bg-tag-bg ${
+                    highlighted ? 'border-accent bg-tag-bg' : 'border-panel-border'
+                  }`}
                 >
                   <button
                     onClick={() => toggle(cafe.name)}
@@ -245,7 +274,7 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
                           href={mapsUrl(cafe.name, city)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent hover:underline"
+                          className="-my-2 inline-flex min-h-11 items-center gap-1.5 text-[13px] font-medium text-accent hover:underline"
                         >
                           <svg aria-hidden width="12" height="12" viewBox="0 0 12 12" fill="none">
                             <path

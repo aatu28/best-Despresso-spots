@@ -3,7 +3,8 @@ import type { CityStop } from '../types/city';
 
 interface CityFinderProps {
   cities: CityStop[];
-  onSelectCity: (city: CityStop) => void;
+  /** cafeName is set when the pick came from a cafe-name match. */
+  onSelectCity: (city: CityStop, cafeName?: string) => void;
   /** Lets the app return focus here when the detail panel closes. */
   inputRef: React.RefObject<HTMLInputElement | null>;
 }
@@ -42,6 +43,13 @@ export default function CityFinder({ cities, onSelectCity, inputRef }: CityFinde
         .sort((a, b) => a.city.localeCompare(b.city))
     : [...cities].sort((a, b) => a.country.localeCompare(b.country) || a.city.localeCompare(b.city));
 
+  // When the query hits a cafe rather than the city or country, the row
+  // names that cafe, and picking it opens the panel on it.
+  function matchedCafe(city: CityStop): string | undefined {
+    if (!q || fold(city.city).includes(q) || fold(city.country).includes(q)) return undefined;
+    return city.cafes.find((cafe) => fold(cafe.name).includes(q))?.name;
+  }
+
   useEffect(() => {
     setActiveIndex(0);
   }, [query, open]);
@@ -69,7 +77,7 @@ export default function CityFinder({ cities, onSelectCity, inputRef }: CityFinde
   }, []);
 
   function select(city: CityStop) {
-    onSelectCity(city);
+    onSelectCity(city, matchedCafe(city));
     setQuery('');
     setOpen(false);
     inputRef.current?.blur();
@@ -128,7 +136,9 @@ export default function CityFinder({ cities, onSelectCity, inputRef }: CityFinde
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          className="w-full rounded-full border border-panel-border bg-panel py-2 pr-8 pl-9 text-[16px] text-ink sm:text-[14px] placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-accent"
+          className={`h-11 w-full rounded-full border border-panel-border bg-panel pl-9 text-[16px] text-ink placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-accent sm:text-[14px] ${
+            query ? 'pr-11' : 'pr-4'
+          }`}
         />
         {query && (
           <button
@@ -138,7 +148,7 @@ export default function CityFinder({ cities, onSelectCity, inputRef }: CityFinde
               setQuery('');
               inputRef.current?.focus();
             }}
-            className="absolute right-3 text-[13px] text-ink-faint hover:text-ink"
+            className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-full text-[15px] text-ink-faint hover:text-ink"
           >
             &times;
           </button>
@@ -156,6 +166,7 @@ export default function CityFinder({ cities, onSelectCity, inputRef }: CityFinde
             <li className="px-4 py-3 text-[13px] text-ink-faint">No cities or cafes match "{query}".</li>
           )}
           {matches.map((city, i) => {
+            const cafe = matchedCafe(city);
             const showHeader = !q && city.country !== lastCountry;
             lastCountry = city.country;
             return (
@@ -176,15 +187,26 @@ export default function CityFinder({ cities, onSelectCity, inputRef }: CityFinde
                   aria-selected={i === activeIndex}
                   onMouseEnter={() => setActiveIndex(i)}
                   onClick={() => select(city)}
-                  className={`flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-[14px] ${
+                  className={`flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2 text-left text-[14px] ${
                     i === activeIndex ? 'bg-tag-bg text-ink' : 'text-ink-soft'
                   }`}
                 >
-                  <span>
-                    {city.city}
-                    {q && <span className="text-ink-faint"> &middot; {city.country}</span>}
+                  {cafe ? (
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{cafe}</span>
+                      <span className="text-[12px] text-ink-faint">
+                        {city.city} &middot; {city.country}
+                      </span>
+                    </span>
+                  ) : (
+                    <span>
+                      {city.city}
+                      {q && <span className="text-ink-faint"> &middot; {city.country}</span>}
+                    </span>
+                  )}
+                  <span className="flex-none text-[11px] text-ink-faint tabular-nums">
+                    {cafe ? 'cafe' : city.cafes.length}
                   </span>
-                  <span className="flex-none text-[11px] text-ink-faint tabular-nums">{city.cafes.length}</span>
                 </button>
               </li>
             );
