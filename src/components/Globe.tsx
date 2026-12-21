@@ -36,11 +36,34 @@ interface GlobeProps {
 }
 
 const RADIUS = 2;
-const MARKER_COLOR = 0xa8453a;
-const HALO_COLOR = 0xc9995a;
-const SPHERE_COLOR = 0xf3e9d1;
-const DOT_COLOR = 0xab8b56;
-const GRATICULE_COLOR = 0x6b4a2b;
+const LABEL_OFFSET_PX = 20;
+
+// Globe colours live in index.css as --globe-* custom properties (with a
+// prefers-color-scheme: dark override), so the sphere follows the page theme
+// instead of staying a light ball on a dark page.
+interface GlobeColors {
+  sphere: Color;
+  dot: Color;
+  grid: Color;
+  marker: Color;
+  halo: Color;
+}
+
+function readGlobeColors(): GlobeColors {
+  const css = getComputedStyle(document.documentElement);
+  const get = (name: string, fallback: string) => new Color(css.getPropertyValue(name).trim() || fallback);
+  return {
+    sphere: get('--globe-sphere', '#f3e9d1'),
+    dot: get('--globe-dot', '#ab8b56'),
+    grid: get('--globe-grid', '#6b4a2b'),
+    marker: get('--color-accent', '#a8453a'),
+    halo: get('--color-halo', '#c9995a'),
+  };
+}
+
+function cafeCountLabel(city: CityStop): string {
+  return `${city.cafes.length} cafe${city.cafes.length === 1 ? '' : 's'}`;
+}
 const INTRO_DURATION = 2.6;
 const CLUSTER_RADIUS_PX = 32;
 const FLY_DURATION = 0.55;
@@ -134,6 +157,7 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
     if (!container) return;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const colors = readGlobeColors();
 
     const scene = new Scene();
     // Near/far are tight around the scene's actual range (camera distance is
@@ -169,26 +193,18 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
     const globeGroup = new Group();
     scene.add(globeGroup);
 
-    globeGroup.add(
-      new Mesh(
-        new SphereGeometry(RADIUS, 64, 64),
-        new MeshStandardMaterial({ color: SPHERE_COLOR, roughness: 0.7, metalness: 0.05 }),
-      ),
-    );
+    const sphereMat = new MeshStandardMaterial({ color: colors.sphere, roughness: 0.7, metalness: 0.05 });
+    globeGroup.add(new Mesh(new SphereGeometry(RADIUS, 64, 64), sphereMat));
 
     // Faint graticule, like lines of latitude/longitude on a paper atlas.
-    globeGroup.add(
-      new Mesh(
-        new SphereGeometry(RADIUS * 1.006, 24, 16),
-        new MeshBasicMaterial({ color: GRATICULE_COLOR, wireframe: true, transparent: true, opacity: 0.1 }),
-      ),
-    );
+    const gridMat = new MeshBasicMaterial({ color: colors.grid, wireframe: true, transparent: true, opacity: 0.1 });
+    globeGroup.add(new Mesh(new SphereGeometry(RADIUS * 1.006, 24, 16), gridMat));
 
     const dotMaterial = new ShaderMaterial({
       uniforms: {
         pixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
         baseSize: { value: 6 },
-        color: { value: new Color(DOT_COLOR) },
+        color: { value: colors.dot.clone() },
       },
       vertexShader: DOT_VERTEX_SHADER,
       fragmentShader: DOT_FRAGMENT_SHADER,
@@ -199,20 +215,20 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
 
     const haloGeo = new SphereGeometry(0.12, 16, 8);
     const haloMat = new MeshBasicMaterial({
-      color: HALO_COLOR,
+      color: colors.halo,
       transparent: true,
       opacity: 0.3,
       depthWrite: false,
     });
     const pinGeo = teardropGeometry();
     const pinMat = new MeshStandardMaterial({
-      color: MARKER_COLOR,
-      emissive: MARKER_COLOR,
+      color: colors.marker,
+      emissive: colors.marker,
       emissiveIntensity: 0.4,
       roughness: 0.35,
     });
     const stemGeo = new CylinderGeometry(0.006, 0.006, RADIUS * 0.03, 6);
-    const stemMat = new MeshBasicMaterial({ color: GRATICULE_COLOR, transparent: true, opacity: 0.4 });
+    const stemMat = new MeshBasicMaterial({ color: colors.grid, transparent: true, opacity: 0.4 });
 
     const pins: Pin[] = [];
 
@@ -239,12 +255,34 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       pins.push({ id: city.id, mesh, halo, stem });
     }
 
+    const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const onThemeChange = () => {
+      const next = readGlobeColors();
+      sphereMat.color.copy(next.sphere);
+      gridMat.color.copy(next.grid);
+      stemMat.color.copy(next.grid);
+      (dotMaterial.uniforms.color.value as Color).copy(next.dot);
+      for (const pin of pins) {
+        const m = pin.mesh.material as MeshStandardMaterial;
+        m.color.copy(next.marker);
+        m.emissive.copy(next.marker);
+        (pin.halo.material as MeshBasicMaterial).color.copy(next.halo);
+      }
+    };
+    darkQuery.addEventListener('change', onThemeChange);
+
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.autoRotate = !reducedMotion;
     controls.autoRotateSpeed = 0.6;
     controls.enablePan = false;
+    // Land dots have a fixed size in world units, so on a small canvas (a
+    // phone with the half-height panel open) they would merge into blobs.
+    const setDotScale = (height: number) => {
+      dotMaterial.uniforms.baseSize.value = 6 * Math.min(1, Math.max(0.45, height / 400));
+    };
+    setDotScale(container.clientHeight);
     const setZoomRange = (aspect: number) => {
       const base = comfortableDistance(aspect);
       controls.minDistance = base * 0.5625;
@@ -305,6 +343,9 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       hoveredId = hit?.id ?? null;
       renderer.domElement.style.cursor = hoveredId ? 'pointer' : 'grab';
     };
+    const onPointerLeave = () => {
+      hoveredId = null;
+    };
     const onPointerUp = (evt: PointerEvent) => {
       lastPointerActivity = clock.getElapsedTime();
       if (!downPos) return;
@@ -318,6 +359,7 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       if (city) onSelectRef.current(city);
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
@@ -365,6 +407,33 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       clusterMenu.style.left = `${x}px`;
       clusterMenu.style.top = `${y}px`;
       clusterMenu.style.display = 'flex';
+    }
+
+    // City name tags for the hovered pin and the selected pin, so a pin says
+    // what it is before you commit to clicking it. aria-hidden: the search
+    // box and the detail panel already give screen readers the same names.
+    function makeLabel(extraClass: string) {
+      const el = document.createElement('div');
+      el.className = `pin-label ${extraClass}`;
+      el.setAttribute('aria-hidden', 'true');
+      overlay?.appendChild(el);
+      return el;
+    }
+    const hoverLabel = makeLabel('');
+    const selectedLabel = makeLabel('is-selected');
+
+    function placeLabel(el: HTMLDivElement, id: string | null, screen: Map<string, { x: number; y: number }>) {
+      const pos = id ? screen.get(id) : undefined;
+      const city = id ? cities.find((c) => c.id === id) : undefined;
+      if (!pos || !city) {
+        el.style.display = 'none';
+        return;
+      }
+      const text = `${city.city} · ${cafeCountLabel(city)}`;
+      if (el.textContent !== text) el.textContent = text;
+      el.style.display = 'block';
+      el.style.left = `${pos.x}px`;
+      el.style.top = `${pos.y - LABEL_OFFSET_PX}px`;
     }
 
     function getBadge(i: number) {
@@ -437,7 +506,9 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
           candidates.push({ id: pin.id, x: (proj.x * 0.5 + 0.5) * w, y: (1 - (proj.y * 0.5 + 0.5)) * h, dir });
         }
 
-        const used = new Set<string>();
+        // The selected city never joins a cluster: it stays a visible pin with
+        // its label, so the globe always shows what the panel is about.
+        const used = new Set<string>(selectedId ? [selectedId] : []);
         const groups: (typeof candidates)[] = [];
         for (const c of candidates) {
           if (used.has(c.id)) continue;
@@ -472,6 +543,11 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
           (button as unknown as { _ids: string[] })._ids = group.map((m) => m.id);
         }
         for (let i = badgeIndex; i < badgePool.length; i++) badgePool[i].button.style.display = 'none';
+
+        const screen = new Map<string, { x: number; y: number }>();
+        for (const c of candidates) if (!clusteredHidden.has(c.id)) screen.set(c.id, c);
+        placeLabel(selectedLabel, selectedId, screen);
+        placeLabel(hoverLabel, hoveredId !== selectedId ? hoveredId : null, screen);
       }
 
       for (const pin of pins) {
@@ -514,6 +590,7 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       setZoomRange(w / h);
+      setDotScale(h);
       camera.position.clampLength(controls.minDistance, controls.maxDistance);
     };
     const ro = new ResizeObserver(onResize);
@@ -525,10 +602,12 @@ export default function Globe({ cities, visibleIds, selectedCityId, onSelectCity
       sceneRef.current = null;
       cancelAnimationFrame(raf);
       ro.disconnect();
+      darkQuery.removeEventListener('change', onThemeChange);
       overlay?.replaceChildren();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       controls.dispose();
       renderer.dispose();
       scene.traverse((obj) => {

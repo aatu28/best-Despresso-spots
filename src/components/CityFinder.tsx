@@ -4,6 +4,8 @@ import type { CityStop } from '../types/city';
 interface CityFinderProps {
   cities: CityStop[];
   onSelectCity: (city: CityStop) => void;
+  /** Lets the app return focus here when the detail panel closes. */
+  inputRef: React.RefObject<HTMLInputElement | null>;
 }
 
 // Letters like ł and ß are distinct characters, not base letter + accent,
@@ -18,12 +20,15 @@ function fold(text: string): string {
     .replace(/[łßđø]/g, (ch) => NON_DECOMPOSING[ch]);
 }
 
-export default function CityFinder({ cities, onSelectCity }: CityFinderProps) {
+function optionId(city: CityStop): string {
+  return `city-option-${city.id}`;
+}
+
+export default function CityFinder({ cities, onSelectCity, inputRef }: CityFinderProps) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const q = fold(query.trim());
   const matches = q
@@ -40,6 +45,20 @@ export default function CityFinder({ cities, onSelectCity }: CityFinderProps) {
   useEffect(() => {
     setActiveIndex(0);
   }, [query, open]);
+
+  // Keep the keyboard-highlighted option scrolled into view.
+  const activeCity = open ? matches[activeIndex] : undefined;
+  useEffect(() => {
+    // Scrolls the list itself rather than calling scrollIntoView, which would
+    // also scroll the page's overflow-hidden ancestors on a phone.
+    const option = activeCity && document.getElementById(optionId(activeCity));
+    const list = option?.closest('ul');
+    if (!option || !list) return;
+    const top = option.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + option.offsetHeight > list.scrollTop + list.clientHeight)
+      list.scrollTop = top + option.offsetHeight - list.clientHeight;
+  }, [activeCity]);
 
   useEffect(() => {
     function onDocPointerDown(evt: PointerEvent) {
@@ -69,6 +88,8 @@ export default function CityFinder({ cities, onSelectCity }: CityFinderProps) {
       const city = matches[activeIndex];
       if (city) select(city);
     } else if (evt.key === 'Escape') {
+      // Only this box's list closes; the detail panel's Escape handler waits for the next press.
+      if (open) evt.stopPropagation();
       setOpen(false);
       inputRef.current?.blur();
     }
@@ -77,7 +98,7 @@ export default function CityFinder({ cities, onSelectCity }: CityFinderProps) {
   let lastCountry: string | null = null;
 
   return (
-    <div ref={rootRef} className="relative w-[220px] sm:w-[260px] short:w-full">
+    <div ref={rootRef} className="relative min-w-0 flex-1 sm:w-[260px] sm:flex-none short:w-full">
       <div className="relative flex items-center">
         <svg
           aria-hidden
@@ -97,6 +118,8 @@ export default function CityFinder({ cities, onSelectCity }: CityFinderProps) {
           aria-expanded={open}
           aria-controls="city-finder-listbox"
           aria-autocomplete="list"
+          aria-activedescendant={activeCity ? optionId(activeCity) : undefined}
+          aria-label="Find a city or cafe"
           placeholder="Find a city or cafe…"
           value={query}
           onChange={(e) => {
@@ -105,7 +128,7 @@ export default function CityFinder({ cities, onSelectCity }: CityFinderProps) {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          className="w-full rounded-full border border-panel-border bg-panel py-2 pr-8 pl-9 text-[14px] text-ink placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-accent"
+          className="w-full rounded-full border border-panel-border bg-panel py-2 pr-8 pl-9 text-[16px] text-ink sm:text-[14px] placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-accent"
         />
         {query && (
           <button
@@ -147,6 +170,8 @@ export default function CityFinder({ cities, onSelectCity }: CityFinderProps) {
                 )}
                 <button
                   type="button"
+                  id={optionId(city)}
+                  tabIndex={-1}
                   role="option"
                   aria-selected={i === activeIndex}
                   onMouseEnter={() => setActiveIndex(i)}
