@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [claude/espresso-map-app-o9zq0o]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
