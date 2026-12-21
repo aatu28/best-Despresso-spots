@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CityStop } from '../types/city';
 
 interface DetailPanelProps {
@@ -23,7 +23,7 @@ function StarRating({ rating }: { rating: number }) {
   return (
     <span aria-label={`Rated ${rating} out of 5`} className="flex gap-0.5 text-[11px] leading-none">
       {Array.from({ length: 5 }, (_, i) => (
-        <span key={i} aria-hidden className={i < rating ? 'text-accent' : 'text-ink-faint opacity-40'}>
+        <span key={i} aria-hidden className={i < rating ? 'text-accent' : 'text-ink-faint'}>
           ★
         </span>
       ))}
@@ -31,10 +31,54 @@ function StarRating({ rating }: { rating: number }) {
   );
 }
 
+function averageRating(city: CityStop): { average: number; count: number } | null {
+  const ratings = city.cafes.flatMap((cafe) => (cafe.rating ? [cafe.rating] : []));
+  if (ratings.length === 0) return null;
+  return { average: ratings.reduce((a, b) => a + b, 0) / ratings.length, count: ratings.length };
+}
+
+const DRAG_THRESHOLD_PX = 30;
+
 export default function DetailPanel({ city, onClose }: DetailPanelProps) {
   const open = city !== null;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false);
+  // Phones only: the sheet opens at half height so the globe and its selected
+  // pin stay visible above it; drag the handle up (or tap it) for the full list.
+  const [sheetFull, setSheetFull] = useState(false);
+  const dragStartY = useRef<number | null>(null);
+  const suppressClick = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const rating = city ? averageRating(city) : null;
+
+  // The panel remounts per city (App keys it by id), so this moves focus to
+  // the new city's name each time one opens; screen readers announce it.
+  useEffect(() => {
+    if (open) headingRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  function onHandlePointerDown(evt: React.PointerEvent) {
+    dragStartY.current = evt.clientY;
+  }
+
+  function onHandlePointerUp(evt: React.PointerEvent) {
+    if (dragStartY.current === null) return;
+    const dy = evt.clientY - dragStartY.current;
+    dragStartY.current = null;
+    if (Math.abs(dy) < DRAG_THRESHOLD_PX) return;
+    suppressClick.current = true;
+    if (dy < 0) setSheetFull(true);
+    else if (sheetFull) setSheetFull(false);
+    else onClose();
+  }
+
+  function onHandleClick() {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    setSheetFull((full) => !full);
+  }
 
   useEffect(() => {
     if (!copied) return;
@@ -63,17 +107,35 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
     }
   }
 
-  // On portrait phones the sheet stops at 248px, where App's mobile header
-  // ends, so it covers the globe but never cuts through the search box.
+  // On portrait phones the full-height sheet stops at 150px, where App's
+  // mobile header ends, so it never cuts through the search box.
   return (
     <aside
-      aria-live="polite"
-      className={`detail-panel absolute inset-x-0 bottom-0 z-30 flex max-h-[calc(100dvh-248px)] flex-col gap-5 overflow-y-auto border-t border-panel-border bg-panel p-6 shadow-2xl sm:inset-x-auto sm:top-0 sm:right-0 sm:h-full sm:max-h-none sm:w-[min(400px,90vw)] sm:border-t-0 sm:border-l sm:p-10 sm:py-12 short:inset-x-auto short:top-0 short:right-0 short:h-full short:max-h-none short:w-[min(400px,70vw)] short:gap-4 short:border-t-0 short:border-l short:p-6 ${
+      aria-labelledby={city ? 'detail-panel-title' : undefined}
+      inert={!open}
+      className={`detail-panel absolute inset-x-0 bottom-0 z-30 flex flex-col gap-5 overflow-y-auto border-t border-panel-border bg-panel p-6 pt-3 shadow-2xl sm:inset-x-auto sm:top-0 sm:right-0 sm:h-full sm:max-h-none sm:pt-12 ${
+        sheetFull ? 'h-[calc(100dvh-150px)]' : 'h-[50dvh]'
+      } sm:w-[min(400px,90vw)] sm:border-t-0 sm:border-l sm:p-10 sm:py-12 short:inset-x-auto short:top-0 short:right-0 short:h-full short:max-h-none short:w-[min(400px,70vw)] short:gap-4 short:border-t-0 short:border-l short:p-6 ${
         open
           ? 'translate-y-0 sm:translate-x-0 short:translate-x-0'
           : 'translate-y-full sm:translate-x-full sm:translate-y-0 short:translate-x-full short:translate-y-0'
       }`}
     >
+      {city && (
+        <button
+          type="button"
+          aria-label={sheetFull ? 'Show less of the panel' : 'Show more of the panel'}
+          aria-expanded={sheetFull}
+          onPointerDown={onHandlePointerDown}
+          onPointerUp={onHandlePointerUp}
+          onPointerCancel={() => (dragStartY.current = null)}
+          onClick={onHandleClick}
+          className="-mx-6 -mb-3 flex flex-none touch-none justify-center py-2 sm:hidden short:hidden"
+        >
+          <span aria-hidden className="h-1 w-10 rounded-full bg-ink-faint" />
+        </button>
+      )}
+
       <div className="flex flex-none items-center gap-2">
         {city && (
           <button
@@ -106,9 +168,33 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
             <div className="text-[11px] font-semibold tracking-[0.16em] text-accent uppercase">
               {city.country}
             </div>
-            <h2 className="font-serif text-[40px] leading-[1] font-medium text-balance short:text-[30px]">{city.city}</h2>
-            <div className="text-[14px] text-ink-soft">
-              {city.cafes.length} cafe{city.cafes.length === 1 ? '' : 's'} visited &mdash; tap one for details
+            <h2
+              id="detail-panel-title"
+              ref={headingRef}
+              tabIndex={-1}
+              className="font-serif text-[40px] leading-[1] font-medium text-balance outline-none short:text-[30px]"
+            >
+              {city.city}
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-ink-soft">
+              <span>
+                {city.cafes.length} cafe{city.cafes.length === 1 ? '' : 's'} visited
+              </span>
+              {rating && (
+                <>
+                  <span aria-hidden>&middot;</span>
+                  <span>
+                    <span className="text-accent" aria-hidden>
+                      ★
+                    </span>{' '}
+                    {rating.average.toFixed(1)} average
+                    <span className="text-ink-faint">
+                      {' '}
+                      from {rating.count} rating{rating.count === 1 ? '' : 's'}
+                    </span>
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -133,7 +219,11 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
                     <span className="flex items-center justify-between gap-3">
                       <span className="flex flex-col gap-1">
                         <span className="text-[15px] leading-[1.35] font-medium text-ink">{cafe.name}</span>
-                        {cafe.rating && <StarRating rating={cafe.rating} />}
+                        {cafe.rating ? (
+                          <StarRating rating={cafe.rating} />
+                        ) : (
+                          <span className="text-[11px] leading-none text-ink-faint italic">Not rated yet</span>
+                        )}
                       </span>
                       <span
                         aria-hidden
@@ -178,13 +268,7 @@ export default function DetailPanel({ city, onClose }: DetailPanelProps) {
 
           <div className="flex-1" />
 
-          <div className="flex items-center justify-between">
-            <div
-              className="stamp-badge inline-flex w-fit items-center rounded-full px-4 py-[7px] text-[10px] font-semibold tracking-[0.14em] text-brass uppercase"
-            >
-              Coverage: Active
-            </div>
-
+          <div className="flex items-center justify-end">
             <div className="text-[12px] tracking-[0.02em] text-ink-faint tabular-nums">
               {formatCoord(city.latitude, city.longitude)}
             </div>

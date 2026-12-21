@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import rawCities from './data/espresso-data.json';
 import type { CityStop } from './types/city';
 import GlobeHeader from './components/GlobeHeader';
@@ -11,6 +11,7 @@ const Globe = lazy(() => import('./components/Globe'));
 const cities = rawCities as CityStop[];
 const totalCafes = cities.reduce((sum, c) => sum + c.cafes.length, 0);
 const countries = Array.from(new Set(cities.map((c) => c.country))).sort();
+const fiveStarCafes = cities.reduce((sum, c) => sum + c.cafes.filter((cafe) => cafe.rating === 5).length, 0);
 
 function cityIdFromUrl(): string | null {
   const id = new URLSearchParams(window.location.search).get('city');
@@ -20,6 +21,9 @@ function cityIdFromUrl(): string | null {
 function App() {
   const [selectedCountry, setSelectedCountry] = useState('all');
   const [selectedCityId, setSelectedCityId] = useState<string | null>(cityIdFromUrl);
+  // Where focus was before a city opened, so closing the panel can hand it back.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const visibleIds = useMemo(
     () =>
@@ -46,22 +50,50 @@ function App() {
 
   function selectCity(city: CityStop) {
     if (selectedCountry !== 'all' && selectedCountry !== city.country) setSelectedCountry('all');
+    const active = document.activeElement;
+    if (!selectedCityId && active instanceof HTMLElement && active !== document.body) returnFocusRef.current = active;
     setSelectedCityId(city.id);
   }
 
+  function closeCity() {
+    setSelectedCityId(null);
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    // The search box blurs itself after a pick, so fall back to it rather than leaving focus on <body>.
+    (target?.isConnected ? target : searchInputRef.current)?.focus({ preventScroll: true });
+  }
+
+  const panelOpen = selectedCity !== null;
+
+  // Escape closes the panel from anywhere; the search box stops the key
+  // first while its own list is open.
+  useEffect(() => {
+    if (!panelOpen) return;
+    function onKeyDown(evt: KeyboardEvent) {
+      if (evt.key === 'Escape') closeCity();
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  });
+
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink">
+    <main className="relative h-dvh w-full overflow-hidden bg-bg text-ink">
       {/*
         On mobile the header/filter/search stack is tall enough that it would
         otherwise sit right on top of the globe's usual pin band, which both
         hides pins and blocks taps from ever reaching the canvas underneath.
-        Reserving that height here (cleared again at sm, where those controls
-        detach into their own corners) keeps every pin reachable; the bottom
+        Reserving that height here keeps every pin reachable. At sm, where
+        those controls detach into their own corners, a smaller top inset
+        still keeps the globe's upper edge clear of the big title. The bottom
         padding does the same for the "Drag to rotate" hint. Sideways
         phones (`short:`) get the same idea horizontally: the header takes a
         left column and the globe the space to its right.
       */}
-      <div className="box-border h-full w-full pt-[248px] pb-12 sm:pt-0 sm:pb-0 short:pt-0 short:pb-0 short:pl-[44%]">
+      <div
+        className={`globe-area box-border h-full w-full pt-[150px] pb-12 sm:pt-[120px] sm:pb-0 short:pt-0 short:pb-0 short:pl-[44%] ${
+          panelOpen ? 'panel-open' : ''
+        }`}
+      >
         <Suspense
           fallback={
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -89,18 +121,19 @@ function App() {
       <div className="absolute inset-x-0 top-0 z-10 flex flex-col gap-2 p-4 sm:block sm:p-0 short:right-auto short:flex short:w-[44%] short:gap-3 short:py-5 short:pr-4 short:pl-6">
         <GlobeHeader totalCities={cities.length} totalCountries={countries.length} totalCafes={totalCafes} />
 
-        <div className="flex flex-col items-end gap-2 sm:absolute sm:top-14 sm:right-14 sm:gap-3 short:static short:items-start short:gap-2">
+        <div className="flex flex-row items-start gap-2 sm:absolute sm:top-14 sm:right-14 sm:flex-col sm:items-end sm:gap-3 short:static short:flex-col short:items-start short:gap-2">
           <CountryFilter
             countries={countries}
             selectedCountry={selectedCountry}
             onCountryChange={(country) => {
               setSelectedCountry(country);
               setSelectedCityId(null);
+              returnFocusRef.current = null;
             }}
             shownCount={visibleIds.size}
             totalCount={cities.length}
           />
-          <CityFinder cities={cities} onSelectCity={selectCity} />
+          <CityFinder cities={cities} onSelectCity={selectCity} inputRef={searchInputRef} />
         </div>
       </div>
 
@@ -115,16 +148,20 @@ function App() {
         style={{ transform: 'rotate(-3deg)' }}
       >
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="9" className="stroke-brass" strokeWidth="1.4" />
-          <path d="M12 7v5l3 2" className="stroke-brass" strokeWidth="1.4" strokeLinecap="round" />
+          <path
+            d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8L12 3.5Z"
+            className="stroke-brass"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
         </svg>
-        <span className="text-[9.5px] font-semibold tracking-[0.1em] text-brass uppercase">Air Mail</span>
-        <span className="font-serif text-[21px] font-semibold text-ink">{totalCafes}</span>
-        <span className="text-[8.5px] font-semibold tracking-[0.08em] text-brass uppercase">cafes</span>
+        <span className="text-[9.5px] font-semibold tracking-[0.1em] text-brass uppercase">Top marks</span>
+        <span className="font-serif text-[21px] font-semibold text-ink">{fiveStarCafes}</span>
+        <span className="text-[8.5px] font-semibold tracking-[0.08em] text-brass uppercase">5-star cafes</span>
       </div>
 
-      <DetailPanel key={selectedCity?.id ?? 'none'} city={selectedCity} onClose={() => setSelectedCityId(null)} />
-    </div>
+      <DetailPanel key={selectedCity?.id ?? 'none'} city={selectedCity} onClose={closeCity} />
+    </main>
   );
 }
 
