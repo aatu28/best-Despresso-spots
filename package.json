@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "validate-data": "node scripts/validate-data.mjs",
+    "build": "node scripts/validate-data.mjs && tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
     "og-image": "npm run build && node scripts/og-image.mjs public/og-image.png"

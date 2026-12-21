@@ -34,6 +34,8 @@ One pin per city — drag to rotate the globe, scroll to zoom, click a pin to op
 
 To add a city, add an entry to `espresso-data.json` with its coordinates and cafes. A cafe's `description` is a real, sourced one-liner (official site / press / reviews) — if nothing about a name could be verified, set it to the literal string `"UNVERIFIED"` rather than inventing something; the panel shows "No verified details yet." for those instead of fabricated text. `rating` is the opposite: pure personal opinion, not something to source or invent — leave it unset until you've actually decided what you think.
 
+`npm run build` first runs `scripts/validate-data.mjs`, which fails the build (and so the deploy) on broken JSON, an empty city or cafe list, a duplicate or non-slug city `id`, coordinates outside -90..90 / -180..180, a missing name or description, a cafe listed twice in one city, or a `rating` that isn't a whole number from 1 to 5. Run it alone with `npm run validate-data`.
+
 Nothing else needs updating when the data changes. The meta description's city/cafe/country counts are injected from `espresso-data.json` at build time (a small plugin in `vite.config.ts`), and every deploy re-screenshots the social preview image with `scripts/og-image.mjs`, so link previews always show current numbers. If that screenshot step ever fails, the deploy still ships with the committed `public/og-image.png`; `npm run og-image` refreshes that fallback locally.
 
 ## Globe rendering
