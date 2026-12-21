@@ -5,17 +5,28 @@ import GlobeHeader from './components/GlobeHeader';
 import CountryFilter from './components/CountryFilter';
 import CityFinder from './components/CityFinder';
 import DetailPanel from './components/DetailPanel';
+import { GlobeBoundary, GlobeLoading, GlobeUnavailable } from './components/GlobeFallback';
+import { supportsWebGL } from './lib/webgl';
 
 const Globe = lazy(() => import('./components/Globe'));
 
 const cities = rawCities as CityStop[];
 const totalCafes = cities.reduce((sum, c) => sum + c.cafes.length, 0);
 const countries = Array.from(new Set(cities.map((c) => c.country))).sort();
+const hasWebGL = supportsWebGL();
 const fiveStarCafes = cities.reduce((sum, c) => sum + c.cafes.filter((cafe) => cafe.rating === 5).length, 0);
 
 function cityIdFromUrl(): string | null {
   const id = new URLSearchParams(window.location.search).get('city');
   return id && cities.some((c) => c.id === id) ? id : null;
+}
+
+function urlForCity(id: string | null): string {
+  const params = new URLSearchParams(window.location.search);
+  if (id) params.set('city', id);
+  else params.delete('city');
+  const qs = params.toString();
+  return `${window.location.pathname}${qs ? `?${qs}` : ''}`;
 }
 
 function App() {
@@ -24,6 +35,12 @@ function App() {
   // Where focus was before a city opened, so closing the panel can hand it back.
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  // Opening a city from the closed state pushes a history entry, so the
+  // browser's Back button (and Android's back gesture) closes the panel
+  // instead of leaving the site. Switching cities while open replaces it.
+  const pushedEntryRef = useRef(false);
+  // A cafe picked from search: the panel opens with it expanded and marked.
+  const [highlightCafe, setHighlightCafe] = useState<string | null>(null);
 
   const visibleIds = useMemo(
     () =>
@@ -39,29 +56,56 @@ function App() {
     ? (cities.find((c) => c.id === selectedCityId) ?? null)
     : null;
 
-  // Keep the URL in sync so a city can be linked/bookmarked directly.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (selectedCityId) params.set('city', selectedCityId);
-    else params.delete('city');
-    const qs = params.toString();
-    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
-  }, [selectedCityId]);
-
-  function selectCity(city: CityStop) {
-    if (selectedCountry !== 'all' && selectedCountry !== city.country) setSelectedCountry('all');
-    const active = document.activeElement;
-    if (!selectedCityId && active instanceof HTMLElement && active !== document.body) returnFocusRef.current = active;
-    setSelectedCityId(city.id);
-  }
-
-  function closeCity() {
-    setSelectedCityId(null);
+  function restoreFocus() {
     const target = returnFocusRef.current;
     returnFocusRef.current = null;
     // The search box blurs itself after a pick, so fall back to it rather than leaving focus on <body>.
     (target?.isConnected ? target : searchInputRef.current)?.focus({ preventScroll: true });
   }
+
+  function selectCity(city: CityStop, cafeName?: string) {
+    if (selectedCountry !== 'all' && selectedCountry !== city.country) setSelectedCountry('all');
+    const active = document.activeElement;
+    if (!selectedCityId && active instanceof HTMLElement && active !== document.body) returnFocusRef.current = active;
+    if (selectedCityId) {
+      window.history.replaceState({ city: city.id }, '', urlForCity(city.id));
+    } else {
+      window.history.pushState({ city: city.id }, '', urlForCity(city.id));
+      pushedEntryRef.current = true;
+    }
+    setSelectedCityId(city.id);
+    setHighlightCafe(cafeName ?? null);
+  }
+
+  /** Closes the panel; with focusBack, focus returns to where it was before. */
+  function closeCity(focusBack = true) {
+    if (!selectedCityId) return;
+    if (pushedEntryRef.current) {
+      // Step back over our own entry; the popstate handler clears the city.
+      pushedEntryRef.current = false;
+      if (!focusBack) returnFocusRef.current = null;
+      window.history.back();
+      return;
+    }
+    window.history.replaceState(null, '', urlForCity(null));
+    setSelectedCityId(null);
+    if (focusBack) restoreFocus();
+    else returnFocusRef.current = null;
+  }
+
+  useEffect(() => {
+    function onPopState() {
+      const id = cityIdFromUrl();
+      setSelectedCityId(id);
+      setHighlightCafe(null);
+      if (!id) {
+        pushedEntryRef.current = false;
+        restoreFocus();
+      }
+    }
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const panelOpen = selectedCity !== null;
 
@@ -94,15 +138,20 @@ function App() {
           panelOpen ? 'panel-open' : ''
         }`}
       >
-        <Suspense
-          fallback={
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="h-[70vmin] w-[70vmin] rounded-full border border-panel-border opacity-40" />
-            </div>
-          }
-        >
-          <Globe cities={cities} visibleIds={visibleIds} selectedCityId={selectedCityId} onSelectCity={selectCity} />
-        </Suspense>
+        {hasWebGL ? (
+          <GlobeBoundary>
+            <Suspense fallback={<GlobeLoading />}>
+              <Globe
+                cities={cities}
+                visibleIds={visibleIds}
+                selectedCityId={selectedCityId}
+                onSelectCity={(city) => selectCity(city)}
+              />
+            </Suspense>
+          </GlobeBoundary>
+        ) : (
+          <GlobeUnavailable />
+        )}
       </div>
 
       <div className="paper-grain pointer-events-none absolute inset-0 z-0" />
@@ -127,8 +176,7 @@ function App() {
             selectedCountry={selectedCountry}
             onCountryChange={(country) => {
               setSelectedCountry(country);
-              setSelectedCityId(null);
-              returnFocusRef.current = null;
+              closeCity(false);
             }}
             shownCount={visibleIds.size}
             totalCount={cities.length}
@@ -137,14 +185,17 @@ function App() {
         </div>
       </div>
 
-      <p className="pointer-events-none absolute bottom-8 left-8 z-10 text-[11px] tracking-[0.02em] text-ink-faint sm:bottom-12 sm:left-14 short:bottom-5 short:left-6">
+      <p
+        hidden={!hasWebGL}
+        className="pointer-events-none absolute bottom-8 left-8 z-10 text-[11px] tracking-[0.02em] text-ink-faint sm:bottom-12 sm:left-14 short:bottom-5 short:left-6"
+      >
         Drag to rotate &bull; <span className="pointer-coarse:hidden">Scroll to zoom &bull; Click a mark</span>
         <span className="hidden pointer-coarse:inline">Pinch to zoom &bull; Tap a mark</span>
       </p>
 
       <div
         aria-hidden
-        className="stamp-badge-dashed pointer-events-none absolute right-14 bottom-12 z-10 hidden h-[148px] w-[112px] flex-none flex-col items-center justify-center gap-2 rounded-sm bg-panel sm:flex short:hidden"
+        className="stamp-badge-dashed pointer-events-none absolute right-14 bottom-12 z-10 hidden h-[156px] w-[128px] flex-none flex-col items-center justify-center gap-2 rounded-sm bg-panel sm:flex short:hidden"
         style={{ transform: 'rotate(-3deg)' }}
       >
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
@@ -155,12 +206,17 @@ function App() {
             strokeLinejoin="round"
           />
         </svg>
-        <span className="text-[9.5px] font-semibold tracking-[0.1em] text-brass uppercase">Top marks</span>
+        <span className="text-[11px] font-semibold tracking-[0.08em] text-brass uppercase">Top marks</span>
         <span className="font-serif text-[21px] font-semibold text-ink">{fiveStarCafes}</span>
-        <span className="text-[8.5px] font-semibold tracking-[0.08em] text-brass uppercase">5-star cafes</span>
+        <span className="text-[11px] font-semibold tracking-[0.06em] text-brass uppercase">5-star cafes</span>
       </div>
 
-      <DetailPanel key={selectedCity?.id ?? 'none'} city={selectedCity} onClose={closeCity} />
+      <DetailPanel
+        key={selectedCity?.id ?? 'none'}
+        city={selectedCity}
+        highlightCafe={highlightCafe}
+        onClose={() => closeCity()}
+      />
     </main>
   );
 }
